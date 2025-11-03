@@ -1,0 +1,768 @@
+// This is your Prisma schema file,
+// learn more about it in the docs: https://pris.ly/d/prisma-schema
+
+generator client {
+  provider        = "prisma-client-js"
+  previewFeatures = ["postgresqlExtensions"]
+}
+
+datasource db {
+  provider   = "postgresql"
+  url        = env("DATABASE_URL")
+  extensions = [vector]
+}
+
+// ============================================================================
+// MULTI-TENANT & AUTH
+// ============================================================================
+
+model Tenant {
+  id        String   @id @default(uuid())
+  name      String
+  slug      String   @unique
+  domain    String?  @unique
+  logo      String?
+  isActive  Boolean  @default(true)
+  settings  Json     @default("{}")
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  // Relations
+  users         User[]
+  contacts      Contact[]
+  deals         Deal[]
+  properties    Property[]
+  documents     Document[]
+  posts         Post[]
+  channels      Channel[]
+  conversations Conversation[]
+  notifications Notification[]
+  tasks         Task[]
+  activities    Activity[]
+  financials    Financial[]
+  integrations  Integration[]
+  aiDecisions   AiDecision[]
+
+  @@index([slug])
+  @@index([isActive])
+}
+
+model User {
+  id                   String   @id @default(uuid())
+  tenantId             String
+  email                String
+  password             String
+  firstName            String
+  lastName             String
+  phone                String?
+  avatar               String?
+  role                 UserRole
+  isActive             Boolean  @default(true)
+  emailVerified        Boolean  @default(false)
+  onboardingCompleted  Boolean  @default(false)
+  profile              Json?
+  lastLoginAt          DateTime?
+  createdAt            DateTime @default(now())
+  updatedAt            DateTime @updatedAt
+
+  // Relations
+  tenant              Tenant          @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  refreshTokens       RefreshToken[]
+  contactsAssigned    Contact[]       @relation("AssignedContacts")
+  dealsAsAgent        Deal[]          @relation("AgentDeals")
+  dealsAsClient       Deal[]          @relation("ClientDeals")
+  properties          Property[]
+  documentsUploaded   Document[]
+  posts               Post[]
+  comments            Comment[]
+  messages            Message[]
+  tasksAssigned       Task[]          @relation("AssignedTasks")
+  tasksCreated        Task[]          @relation("CreatedTasks")
+  activities          Activity[]
+  financials          Financial[]
+  notifications       Notification[]
+  aiChatSessions      ChatSession[]
+
+  @@unique([tenantId, email])
+  @@index([tenantId])
+  @@index([email])
+  @@index([role])
+}
+
+enum UserRole {
+  SUPER_ADMIN
+  BROKER_ADMIN
+  AGENT
+  CLIENT
+  INVESTOR
+  TENANT
+}
+
+model RefreshToken {
+  id        String   @id @default(uuid())
+  userId    String
+  token     String   @unique
+  expiresAt DateTime
+  createdAt DateTime @default(now())
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId])
+  @@index([token])
+}
+
+// ============================================================================
+// CRM
+// ============================================================================
+
+model Contact {
+  id                String        @id @default(uuid())
+  tenantId          String
+  type              ContactType
+  firstName         String
+  lastName          String
+  email             String
+  phone             String?
+  secondaryPhone    String?
+  address           Json?
+  stage             ContactStage  @default(NEW)
+  source            LeadSource
+  assignedTo        String?
+  tags              String[]
+  customFields      Json          @default("{}")
+  lastContactedAt   DateTime?
+  nextFollowUpAt    DateTime?
+  notes             String?
+  createdAt         DateTime      @default(now())
+  updatedAt         DateTime      @updatedAt
+
+  // Relations
+  tenant     Tenant     @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  assignedUser User?    @relation("AssignedContacts", fields: [assignedTo], references: [id])
+  activities Activity[]
+  deals      Deal[]
+
+  @@index([tenantId])
+  @@index([stage])
+  @@index([assignedTo])
+  @@index([email])
+}
+
+enum ContactType {
+  LEAD
+  CLIENT
+  INVESTOR
+  TENANT
+  VENDOR
+}
+
+enum ContactStage {
+  NEW
+  CONTACTED
+  QUALIFIED
+  ACTIVE
+  NEGOTIATING
+  CLOSED
+  LOST
+  NURTURE
+}
+
+enum LeadSource {
+  WEBSITE
+  REFERRAL
+  SOCIAL_MEDIA
+  MLS
+  OPEN_HOUSE
+  COLD_CALL
+  PARTNER
+  OTHER
+}
+
+model Activity {
+  id          String       @id @default(uuid())
+  tenantId    String
+  contactId   String
+  userId      String
+  type        ActivityType
+  subject     String
+  description String?
+  duration    Int?
+  outcome     String?
+  scheduledAt DateTime?
+  completedAt DateTime?
+  metadata    Json         @default("{}")
+  createdAt   DateTime     @default(now())
+  updatedAt   DateTime     @updatedAt
+
+  // Relations
+  tenant  Tenant  @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  contact Contact @relation(fields: [contactId], references: [id], onDelete: Cascade)
+  user    User    @relation(fields: [userId], references: [id])
+
+  @@index([tenantId])
+  @@index([contactId])
+  @@index([userId])
+  @@index([type])
+}
+
+enum ActivityType {
+  CALL
+  EMAIL
+  MEETING
+  NOTE
+  TASK
+  PROPERTY_SHOWING
+  FOLLOW_UP
+}
+
+model Task {
+  id          String       @id @default(uuid())
+  tenantId    String
+  title       String
+  description String?
+  assignedTo  String
+  createdBy   String
+  relatedTo   Json?
+  priority    TaskPriority @default(MEDIUM)
+  status      TaskStatus   @default(TODO)
+  dueDate     DateTime?
+  completedAt DateTime?
+  createdAt   DateTime     @default(now())
+  updatedAt   DateTime     @updatedAt
+
+  // Relations
+  tenant         Tenant @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  assignedUser   User   @relation("AssignedTasks", fields: [assignedTo], references: [id])
+  createdByUser  User   @relation("CreatedTasks", fields: [createdBy], references: [id])
+
+  @@index([tenantId])
+  @@index([assignedTo])
+  @@index([status])
+  @@index([dueDate])
+}
+
+enum TaskPriority {
+  LOW
+  MEDIUM
+  HIGH
+  URGENT
+}
+
+enum TaskStatus {
+  TODO
+  IN_PROGRESS
+  COMPLETED
+  CANCELLED
+}
+
+// ============================================================================
+// DEALS & FINANCIALS
+// ============================================================================
+
+model Deal {
+  id              String     @id @default(uuid())
+  tenantId        String
+  propertyId      String?
+  clientId        String
+  agentId         String
+  type            DealType
+  stage           DealStage  @default(LEAD)
+  status          DealStatus @default(ACTIVE)
+  price           Float
+  commission      Float
+  commissionSplit Json       @default("[]")
+  timeline        Json       @default("{}")
+  documents       String[]
+  tasks           String[]
+  metadata        Json       @default("{}")
+  createdAt       DateTime   @default(now())
+  updatedAt       DateTime   @updatedAt
+  closedAt        DateTime?
+
+  // Relations
+  tenant     Tenant      @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  property   Property?   @relation(fields: [propertyId], references: [id])
+  client     Contact     @relation(fields: [clientId], references: [id])
+  agent      User        @relation("AgentDeals", fields: [agentId], references: [id])
+  financials Financial[]
+
+  @@index([tenantId])
+  @@index([stage])
+  @@index([status])
+  @@index([agentId])
+  @@index([clientId])
+}
+
+enum DealType {
+  BUYER
+  SELLER
+  RENTAL
+  LEASE
+}
+
+enum DealStage {
+  LEAD
+  SHOWING
+  OFFER
+  NEGOTIATION
+  UNDER_CONTRACT
+  INSPECTION
+  APPRAISAL
+  FINANCING
+  CLOSING
+  CLOSED
+  CANCELLED
+}
+
+enum DealStatus {
+  ACTIVE
+  ON_HOLD
+  WON
+  LOST
+  CANCELLED
+}
+
+model Financial {
+  id          String          @id @default(uuid())
+  tenantId    String
+  userId      String
+  dealId      String?
+  type        FinancialType
+  category    String
+  amount      Float
+  description String
+  date        DateTime
+  status      FinancialStatus @default(PENDING)
+  metadata    Json            @default("{}")
+  createdAt   DateTime        @default(now())
+  updatedAt   DateTime        @updatedAt
+
+  // Relations
+  tenant Tenant @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  user   User   @relation(fields: [userId], references: [id])
+  deal   Deal?  @relation(fields: [dealId], references: [id])
+
+  @@index([tenantId])
+  @@index([userId])
+  @@index([type])
+  @@index([status])
+}
+
+enum FinancialType {
+  COMMISSION
+  EXPENSE
+  DUES
+  TAX
+  BONUS
+  REFUND
+}
+
+enum FinancialStatus {
+  PENDING
+  APPROVED
+  PAID
+  REJECTED
+}
+
+// ============================================================================
+// PROPERTIES & MARKETPLACE
+// ============================================================================
+
+model Property {
+  id              String         @id @default(uuid())
+  tenantId        String
+  mlsId           String?
+  externalId      String?
+  listingAgentId  String?
+  type            PropertyType
+  status          PropertyStatus @default(DRAFT)
+  purpose         PropertyPurpose
+  address         Json
+  details         Json
+  pricing         Json
+  media           Json           @default("{}")
+  features        Json           @default("{}")
+  description     String
+  aiDescription   String?
+  views           Int            @default(0)
+  saves           Int            @default(0)
+  leads           Int            @default(0)
+  publishedAt     DateTime?
+  createdAt       DateTime       @default(now())
+  updatedAt       DateTime       @updatedAt
+
+  // Relations
+  tenant       Tenant @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  listingAgent User?  @relation(fields: [listingAgentId], references: [id])
+  deals        Deal[]
+
+  @@index([tenantId])
+  @@index([status])
+  @@index([type])
+  @@index([mlsId])
+}
+
+enum PropertyType {
+  SINGLE_FAMILY
+  CONDO
+  TOWNHOUSE
+  MULTI_FAMILY
+  LAND
+  COMMERCIAL
+  MIXED_USE
+}
+
+enum PropertyStatus {
+  DRAFT
+  ACTIVE
+  PENDING
+  SOLD
+  RENTED
+  OFF_MARKET
+  EXPIRED
+}
+
+enum PropertyPurpose {
+  SALE
+  RENT
+  LEASE
+  BOTH
+}
+
+// ============================================================================
+// DOCUMENTS
+// ============================================================================
+
+model Document {
+  id         String         @id @default(uuid())
+  tenantId   String
+  name       String
+  type       DocumentType
+  category   String
+  fileUrl    String
+  fileSize   Int
+  mimeType   String
+  uploadedBy String
+  relatedTo  Json?
+  status     DocumentStatus @default(DRAFT)
+  version    Int            @default(1)
+  versions   Json           @default("[]")
+  signatures Json           @default("[]")
+  tags       String[]
+  metadata   Json           @default("{}")
+  createdAt  DateTime       @default(now())
+  updatedAt  DateTime       @updatedAt
+
+  // Relations
+  tenant   Tenant @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  uploader User   @relation(fields: [uploadedBy], references: [id])
+
+  @@index([tenantId])
+  @@index([type])
+  @@index([status])
+}
+
+enum DocumentType {
+  CONTRACT
+  AGREEMENT
+  DISCLOSURE
+  INSPECTION
+  APPRAISAL
+  TITLE
+  INSURANCE
+  LICENSE
+  IDENTIFICATION
+  FINANCIAL
+  OTHER
+}
+
+enum DocumentStatus {
+  DRAFT
+  PENDING_SIGNATURE
+  SIGNED
+  COMPLETED
+  EXPIRED
+  CANCELLED
+}
+
+// ============================================================================
+// COMMUNICATION
+// ============================================================================
+
+model Post {
+  id          String   @id @default(uuid())
+  tenantId    String
+  authorId    String
+  channelId   String?
+  type        PostType @default(GENERAL)
+  content     String
+  attachments Json     @default("[]")
+  mentions    String[]
+  reactions   Json     @default("[]")
+  isPinned    Boolean  @default(false)
+  isEdited    Boolean  @default(false)
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+
+  // Relations
+  tenant   Tenant    @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  author   User      @relation(fields: [authorId], references: [id])
+  channel  Channel?  @relation(fields: [channelId], references: [id])
+  comments Comment[]
+
+  @@index([tenantId])
+  @@index([channelId])
+  @@index([authorId])
+  @@index([createdAt])
+}
+
+enum PostType {
+  ANNOUNCEMENT
+  UPDATE
+  QUESTION
+  ACHIEVEMENT
+  DEAL
+  GENERAL
+}
+
+model Comment {
+  id        String   @id @default(uuid())
+  postId    String
+  authorId  String
+  content   String
+  mentions  String[]
+  isEdited  Boolean  @default(false)
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  // Relations
+  post   Post @relation(fields: [postId], references: [id], onDelete: Cascade)
+  author User @relation(fields: [authorId], references: [id])
+
+  @@index([postId])
+  @@index([authorId])
+}
+
+model Channel {
+  id          String      @id @default(uuid())
+  tenantId    String
+  name        String
+  description String?
+  type        ChannelType
+  isPrivate   Boolean     @default(false)
+  members     String[]
+  createdBy   String
+  createdAt   DateTime    @default(now())
+  updatedAt   DateTime    @updatedAt
+
+  // Relations
+  tenant Tenant @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  posts  Post[]
+
+  @@index([tenantId])
+  @@index([type])
+}
+
+enum ChannelType {
+  ANNOUNCEMENT
+  GENERAL
+  DEALS
+  COLLABORATION
+  CUSTOM
+}
+
+model Conversation {
+  id           String           @id @default(uuid())
+  tenantId     String
+  type         ConversationType
+  participants String[]
+  unreadCount  Json             @default("{}")
+  createdAt    DateTime         @default(now())
+  updatedAt    DateTime         @updatedAt
+
+  // Relations
+  tenant   Tenant    @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  messages Message[]
+
+  @@index([tenantId])
+}
+
+enum ConversationType {
+  DIRECT
+  GROUP
+}
+
+model Message {
+  id             String   @id @default(uuid())
+  tenantId       String
+  conversationId String
+  senderId       String
+  recipientId    String?
+  content        String
+  attachments    Json     @default("[]")
+  isRead         Boolean  @default(false)
+  readAt         DateTime?
+  createdAt      DateTime @default(now())
+  updatedAt      DateTime @updatedAt
+
+  // Relations
+  conversation Conversation @relation(fields: [conversationId], references: [id], onDelete: Cascade)
+  sender       User         @relation(fields: [senderId], references: [id])
+
+  @@index([conversationId])
+  @@index([senderId])
+  @@index([isRead])
+}
+
+model Notification {
+  id        String           @id @default(uuid())
+  userId    String
+  tenantId  String
+  type      NotificationType
+  title     String
+  message   String
+  relatedTo Json?
+  isRead    Boolean          @default(false)
+  readAt    DateTime?
+  actionUrl String?
+  createdAt DateTime         @default(now())
+
+  // Relations
+  user   User   @relation(fields: [userId], references: [id], onDelete: Cascade)
+  tenant Tenant @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+
+  @@index([userId])
+  @@index([isRead])
+  @@index([createdAt])
+}
+
+enum NotificationType {
+  MENTION
+  COMMENT
+  TASK_ASSIGNED
+  TASK_DUE
+  DEAL_UPDATE
+  LEAD_ASSIGNED
+  MESSAGE
+  DOCUMENT_SIGNATURE
+  SYSTEM
+}
+
+// ============================================================================
+// INTEGRATIONS
+// ============================================================================
+
+model Integration {
+  id            String            @id @default(uuid())
+  tenantId      String
+  type          IntegrationType
+  name          String
+  status        IntegrationStatus @default(INACTIVE)
+  config        Json              @default("{}")
+  credentials   String // Encrypted
+  lastSyncAt    DateTime?
+  syncFrequency Int? // Minutes
+  isActive      Boolean           @default(true)
+  createdAt     DateTime          @default(now())
+  updatedAt     DateTime          @updatedAt
+
+  // Relations
+  tenant        Tenant         @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  webhookEvents WebhookEvent[]
+
+  @@index([tenantId])
+  @@index([type])
+}
+
+enum IntegrationType {
+  MLS
+  REALESTATE_API
+  CRM
+  DOCUSIGN
+  N8N
+  ZAPIER
+  WEBHOOK
+  EMAIL
+}
+
+enum IntegrationStatus {
+  ACTIVE
+  INACTIVE
+  ERROR
+  SYNCING
+}
+
+model WebhookEvent {
+  id            String   @id @default(uuid())
+  tenantId      String
+  integrationId String
+  event         String
+  payload       Json
+  status        String   @default("pending")
+  attempts      Int      @default(0)
+  lastAttemptAt DateTime?
+  error         String?
+  createdAt     DateTime @default(now())
+
+  // Relations
+  integration Integration @relation(fields: [integrationId], references: [id], onDelete: Cascade)
+
+  @@index([integrationId])
+  @@index([status])
+}
+
+// ============================================================================
+// AI & INTELLIGENCE
+// ============================================================================
+
+model AiDecision {
+  id         String     @id @default(uuid())
+  tenantId   String
+  agentType  String
+  event      Json
+  analysis   String
+  decision   String
+  actions    Json       @default("[]")
+  confidence Float
+  reasoning  String
+  executedAt DateTime   @default(now())
+  success    Boolean
+  feedback   Json?
+
+  // Relations
+  tenant Tenant @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+
+  @@index([tenantId])
+  @@index([agentType])
+  @@index([executedAt])
+}
+
+model ChatSession {
+  id        String   @id @default(uuid())
+  userId    String
+  tenantId  String
+  messages  Json     @default("[]")
+  context   Json     @default("{}")
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  // Relations
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId])
+  @@index([tenantId])
+}
+
+model AiMemory {
+  id         String                        @id @default(uuid())
+  tenantId   String
+  entityType String
+  entityId   String
+  content    String
+  embedding  Unsupported("vector(1536)")?
+  metadata   Json                          @default("{}")
+  createdAt  DateTime                      @default(now())
+
+  @@index([tenantId])
+  @@index([entityType, entityId])
+}
